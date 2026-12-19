@@ -1,0 +1,304 @@
+--[[
+    Kaitun Blox Fruits Core (Full State Machine)
+    Tác giả: MrDon
+    Tính năng:
+    - Nhận diện Sea 1 / Sea 2 / Sea 3 tự động
+    - Auto Equip Weapon (Melee / Sword / Blox Fruit)
+    - Auto Buso Haki
+    - Auto Quest & Farm + Bring Mob (Gom quái)
+    - Auto Stats + Anti-AFK + Discord Webhook
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local VirtualUser = game:GetService("VirtualUser")
+local HttpService = game:GetService("HttpService")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- ==========================================
+-- 1. CẤU HÌNH HỆ THỐNG (CONFIG)
+-- ==========================================
+local Config = {
+    Enabled = true,
+    WeaponType = "Melee",          -- "Melee", "Sword", hoặc "Blox Fruit"
+    AutoBuso = true,               -- Tự động bật Haki Vũ Trang
+    BringMob = true,               -- Gom quái lại 1 điểm khi farm
+    BringRadius = 250,             -- Bán kính gom quái (studs)
+    TweenSpeed = 300,              -- Tốc độ bay (studs/giây)
+    FarmOffset = CFrame.new(0, 15, 0), -- Đứng trên đầu quái 15 studs
+
+    AutoStats = true,
+    StatPriority = { "Melee", "Defense" },
+    StatPointsPerTick = 3,
+
+    WebhookEnabled = false,
+    WebhookURL = "",
+    WebhookInterval = 300
+}
+
+local Remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
+local CommF = Remotes and Remotes:WaitForChild("CommF_", 10)
+
+-- Nhận diện Sea hiện tại theo PlaceId của Blox Fruits
+local SeaIds = {
+    Sea1 = 2753915549,
+    Sea2 = 4442272183,
+    Sea3 = 7449423635
+}
+
+local function getCurrentSea()
+    if game.PlaceId == SeaIds.Sea1 then return 1
+    elseif game.PlaceId == SeaIds.Sea2 then return 2
+    elseif game.PlaceId == SeaIds.Sea3 then return 3
+    end
+    return 1
+end
+
+-- ==========================================
+-- 2. DỮ LIỆU NHIỆM VỤ THEO SEA (QUEST DATA)
+-- ==========================================
+local QuestTable = {
+    [1] = { -- SEA 1
+        { Min = 1,   Max = 9,   Quest = "BanditQuest1", Level = 1, Mob = "Bandit",         NPC = CFrame.new(1059, 16, 1550),   Spawn = CFrame.new(1145, 17, 1634) },
+        { Min = 10,  Max = 14,  Quest = "JungleQuest",  Level = 1, Mob = "Monkey",         NPC = CFrame.new(-1598, 36, 153),   Spawn = CFrame.new(-1448, 67, 11) },
+        { Min = 15,  Max = 29,  Quest = "JungleQuest",  Level = 2, Mob = "Gorilla",        NPC = CFrame.new(-1598, 36, 153),   Spawn = CFrame.new(-1129, 40, -525) },
+        { Min = 30,  Max = 39,  Quest = "BuggyQuest1",  Level = 1, Mob = "Pirate",         NPC = CFrame.new(-1141, 4, 3831),   Spawn = CFrame.new(-1103, 13, 3896) },
+        { Min = 625, Max = 699, Quest = "GalleyQuest",  Level = 1, Mob = "Galley Pirate",  NPC = CFrame.new(5259, 38, 4050),   Spawn = CFrame.new(5551, 78, 3930) }
+    },
+    [2] = { -- SEA 2
+        { Min = 700,  Max = 724,  Quest = "Area1Quest",   Level = 1, Mob = "Raider",          NPC = CFrame.new(-429, 71, 1836),   Spawn = CFrame.new(-728, 52, 2345) },
+        { Min = 725,  Max = 774,  Quest = "Area1Quest",   Level = 2, Mob = "Mercenary",       NPC = CFrame.new(-429, 71, 1836),   Spawn = CFrame.new(-1004, 80, 1424) },
+        { Min = 1425, Max = 1499, Quest = "ForgottenQuest", Level = 1, Mob = "Sea Soldier",   NPC = CFrame.new(-3054, 236, -10142), Spawn = CFrame.new(-3028, 64, -9775) }
+    },
+    [3] = { -- SEA 3
+        { Min = 1500, Max = 1524, Quest = "PiratePortQuest", Level = 1, Mob = "Pirate Millionaire", NPC = CFrame.new(-290, 42, 5581), Spawn = CFrame.new(-245, 47, 5584) },
+        { Min = 2450, Max = 2550, Quest = "TikiQuest1",      Level = 1, Mob = "Isle Outlaw",        NPC = CFrame.new(-16547, 61, -173), Spawn = CFrame.new(-16442, 116, -264) }
+    }
+}
+
+-- ==========================================
+-- 3. TIỆN ÍCH NHÂN VẬT & DI CHUYỂN
+-- ==========================================
+local activeTween = nil
+
+local function getCharacter()
+    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+    local hrp = char:WaitForChild("HumanoidRootPart", 5)
+    local hum = char:WaitForChild("Humanoid", 5)
+    return char, hrp, hum
+end
+
+local function getLevel()
+    local data = LocalPlayer:FindFirstChild("Data")
+    return (data and data:FindFirstChild("Level") and data.Level.Value) or 1
+end
+
+local function tweenTo(targetCFrame)
+    local _, hrp, hum = getCharacter()
+    if not hrp or not hum or hum.Health <= 0 then return end
+
+    if activeTween then
+        activeTween:Cancel()
+    end
+
+    local dist = (hrp.Position - targetCFrame.Position).Magnitude
+    local duration = math.clamp(dist / Config.TweenSpeed, 0.05, 30)
+
+    activeTween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = targetCFrame })
+    activeTween:Play()
+end
+
+-- Tự động trang bị vũ khí theo WeaponType (ToolTip trong Blox Fruits)
+local function equipWeapon()
+    local char, _, hum = getCharacter()
+    if not char or not hum then return end
+
+    local equipped = char:FindFirstChildOfClass("Tool")
+    if equipped and equipped.ToolTip == Config.WeaponType then return end
+
+    for _, tool in ipairs(LocalPlayer.Backpack:GetChildren()) do
+        if tool:IsA("Tool") and tool.ToolTip == Config.WeaponType then
+            hum:EquipTool(tool)
+            break
+        end
+    end
+end
+
+-- Tự động bật Haki Vũ Trang (Buso)
+local function enableBuso()
+    if not Config.AutoBuso or not CommF then return end
+    local char = LocalPlayer.Character
+    if char and not char:FindFirstChild("HasBuso") then
+        pcall(function()
+            CommF:InvokeServer("Buso")
+        end)
+    end
+end
+
+-- ==========================================
+-- 4. LOGIC FARM & GOM QUÁI (BRING MOB)
+-- ==========================================
+local function getQuestForLevel(sea, level)
+    local list = QuestTable[sea] or QuestTable[1]
+    local selected = list[1]
+    for _, q in ipairs(list) do
+        if level >= q.Min then
+            selected = q
+        end
+    end
+    return selected
+end
+
+local function hasActiveQuest(mobName)
+    local gui = LocalPlayer:FindFirstChild("PlayerGui")
+    local main = gui and gui:FindFirstChild("Main")
+    local questFrame = main and main:FindFirstChild("Quest")
+    if questFrame and questFrame.Visible then
+        local title = questFrame:FindFirstChild("Container")
+            and questFrame.Container:FindFirstChild("QuestTitle")
+            and questFrame.Container.QuestTitle:FindFirstChild("Title")
+        if title and string.find(title.Text, mobName) then
+            return true
+        end
+    end
+    return false
+end
+
+local function bringMobs(mobName, targetCFrame)
+    if not Config.BringMob then return end
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not enemies then return end
+
+    for _, mob in ipairs(enemies:GetChildren()) do
+        if mob.Name == mobName then
+            local hrp = mob:FindFirstChild("HumanoidRootPart")
+            local hum = mob:FindFirstChild("Humanoid")
+            if hrp and hum and hum.Health > 0 then
+                if (hrp.Position - targetCFrame.Position).Magnitude <= Config.BringRadius then
+                    hrp.CFrame = targetCFrame
+                    hrp.CanCollide = false
+                    hum.WalkSpeed = 0
+                    hum.JumpPower = 0
+                end
+            end
+        end
+    end
+end
+
+local function findTargetMob(mobName)
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not enemies then return nil end
+
+    for _, mob in ipairs(enemies:GetChildren()) do
+        if mob.Name == mobName then
+            local hum = mob:FindFirstChild("Humanoid")
+            local hrp = mob:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then
+                return mob
+            end
+        end
+    end
+    return nil
+end
+
+-- ==========================================
+-- 5. ANTI-AFK, AUTO STATS & WEBHOOK
+-- ==========================================
+LocalPlayer.Idled:Connect(function()
+    VirtualUser:CaptureController()
+    VirtualUser:ClickButton2(Vector2.new())
+end)
+
+local function runAutoStats()
+    if not Config.AutoStats or not CommF then return end
+    for _, stat in ipairs(Config.StatPriority) do
+        pcall(function()
+            CommF:InvokeServer("AddPoint", stat, Config.StatPointsPerTick)
+        end)
+    end
+end
+
+local function sendWebhook(status)
+    if not Config.WebhookEnabled or Config.WebhookURL == "" then return end
+    local req = (syn and syn.request) or (http and http.request) or http_request or request
+    if not req then return end
+
+    local payload = {
+        embeds = {{
+            title = "Blox Fruits Kaitun Report",
+            color = 5763719,
+            fields = {
+                { name = "Account", value = LocalPlayer.Name, inline = true },
+                { name = "Sea", value = "Sea " .. tostring(getCurrentSea()), inline = true },
+                { name = "Level", value = tostring(getLevel()), inline = true },
+                { name = "Status", value = status, inline = false }
+            },
+            timestamp = DateTime.now():ToIsoDate()
+        }}
+    }
+
+    pcall(function()
+        req({
+            Url = Config.WebhookURL,
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = HttpService:JSONEncode(payload)
+        })
+    end)
+end
+
+-- ==========================================
+-- 6. VÒNG LẶP THỰC THI CHÍNH
+-- ==========================================
+task.spawn(function()
+    local lastWebhook = 0
+    local currentSea = getCurrentSea()
+
+    while Config.Enabled do
+        local ok, err = pcall(function()
+            local level = getLevel()
+            local q = getQuestForLevel(currentSea, level)
+
+            enableBuso()
+            equipWeapon()
+
+            if not hasActiveQuest(q.Mob) then
+                tweenTo(q.NPC)
+                local _, hrp = getCharacter()
+                if hrp and (hrp.Position - q.NPC.Position).Magnitude < 15 then
+                    CommF:InvokeServer("StartQuest", q.Quest, q.Level)
+                end
+            else
+                local mob = findTargetMob(q.Mob)
+                if mob and mob:FindFirstChild("HumanoidRootPart") then
+                    local mobPos = mob.HumanoidRootPart.CFrame
+                    bringMobs(q.Mob, mobPos)
+                    tweenTo(mobPos * Config.FarmOffset)
+
+                    VirtualUser:CaptureController()
+                    VirtualUser:ClickButton1(Vector2.new())
+                else
+                    tweenTo(q.Spawn)
+                end
+            end
+
+            runAutoStats()
+
+            if os.time() - lastWebhook >= Config.WebhookInterval then
+                sendWebhook("Đang farm: " .. q.Mob)
+                lastWebhook = os.time()
+            end
+        end)
+
+        if not ok then
+            warn("[MrDon Kaitun Error]: " .. tostring(err))
+        end
+
+        task.wait(0.15)
+    end
+end)
+
+print("[MrDon Kaitun] Đã kích hoạt cho Sea " .. tostring(getCurrentSea()))
