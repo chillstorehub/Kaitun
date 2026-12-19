@@ -1,304 +1,227 @@
 --[[
-    Kaitun Blox Fruits Core (Full State Machine)
-    Tác giả: MrDon
-    Tính năng:
-    - Nhận diện Sea 1 / Sea 2 / Sea 3 tự động
-    - Auto Equip Weapon (Melee / Sword / Blox Fruit)
-    - Auto Buso Haki
-    - Auto Quest & Farm + Bring Mob (Gom quái)
-    - Auto Stats + Anti-AFK + Discord Webhook
+    MrDon Kaitun A-Z Module: Auto Max Level + Auto Godhuman + Auto Materials
+    Gắn trực tiếp vào bộ khung Kaitun hiện tại của boss man.
 ]]
 
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
-local RunService = game:GetService("RunService")
-local VirtualUser = game:GetService("VirtualUser")
-local HttpService = game:GetService("HttpService")
-
-local LocalPlayer = Players.LocalPlayer
-
 -- ==========================================
--- 1. CẤU HÌNH HỆ THỐNG (CONFIG)
+-- 1. CẤU HÌNH MỤC TIÊU MAX LV & GODHUMAN
 -- ==========================================
-local Config = {
-    Enabled = true,
-    WeaponType = "Melee",          -- "Melee", "Sword", hoặc "Blox Fruit"
-    AutoBuso = true,               -- Tự động bật Haki Vũ Trang
-    BringMob = true,               -- Gom quái lại 1 điểm khi farm
-    BringRadius = 250,             -- Bán kính gom quái (studs)
-    TweenSpeed = 300,              -- Tốc độ bay (studs/giây)
-    FarmOffset = CFrame.new(0, 15, 0), -- Đứng trên đầu quái 15 studs
+local ProgressionConfig = {
+    MaxLevel = 2550,               -- Chỉnh lên 2600/2800 nếu bản cập nhật tăng trần cấp
+    AutoMaxLevel = true,
+    AutoGodhuman = true,
+    RequiredMastery = 400,
 
-    AutoStats = true,
-    StatPriority = { "Melee", "Defense" },
-    StatPointsPerTick = 3,
-
-    WebhookEnabled = false,
-    WebhookURL = "",
-    WebhookInterval = 300
-}
-
-local Remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
-local CommF = Remotes and Remotes:WaitForChild("CommF_", 10)
-
--- Nhận diện Sea hiện tại theo PlaceId của Blox Fruits
-local SeaIds = {
-    Sea1 = 2753915549,
-    Sea2 = 4442272183,
-    Sea3 = 7449423635
-}
-
-local function getCurrentSea()
-    if game.PlaceId == SeaIds.Sea1 then return 1
-    elseif game.PlaceId == SeaIds.Sea2 then return 2
-    elseif game.PlaceId == SeaIds.Sea3 then return 3
-    end
-    return 1
-end
-
--- ==========================================
--- 2. DỮ LIỆU NHIỆM VỤ THEO SEA (QUEST DATA)
--- ==========================================
-local QuestTable = {
-    [1] = { -- SEA 1
-        { Min = 1,   Max = 9,   Quest = "BanditQuest1", Level = 1, Mob = "Bandit",         NPC = CFrame.new(1059, 16, 1550),   Spawn = CFrame.new(1145, 17, 1634) },
-        { Min = 10,  Max = 14,  Quest = "JungleQuest",  Level = 1, Mob = "Monkey",         NPC = CFrame.new(-1598, 36, 153),   Spawn = CFrame.new(-1448, 67, 11) },
-        { Min = 15,  Max = 29,  Quest = "JungleQuest",  Level = 2, Mob = "Gorilla",        NPC = CFrame.new(-1598, 36, 153),   Spawn = CFrame.new(-1129, 40, -525) },
-        { Min = 30,  Max = 39,  Quest = "BuggyQuest1",  Level = 1, Mob = "Pirate",         NPC = CFrame.new(-1141, 4, 3831),   Spawn = CFrame.new(-1103, 13, 3896) },
-        { Min = 625, Max = 699, Quest = "GalleyQuest",  Level = 1, Mob = "Galley Pirate",  NPC = CFrame.new(5259, 38, 4050),   Spawn = CFrame.new(5551, 78, 3930) }
+    -- Danh sách Melee tiền đề cần đạt Mastery 400 để mở Godhuman
+    GodhumanStyles = {
+        { Name = "Superhuman",      BuyArg = "BuySuperhuman" },
+        { Name = "Death Step",      BuyArg = "BuyDeathStep" },
+        { Name = "Sharkman Karate", BuyArg = "BuySharkmanKarate" },
+        { Name = "Electric Claw",   BuyArg = "BuyElectricClaw" },
+        { Name = "Dragon Talon",    BuyArg = "BuyDragonTalon" }
     },
-    [2] = { -- SEA 2
-        { Min = 700,  Max = 724,  Quest = "Area1Quest",   Level = 1, Mob = "Raider",          NPC = CFrame.new(-429, 71, 1836),   Spawn = CFrame.new(-728, 52, 2345) },
-        { Min = 725,  Max = 774,  Quest = "Area1Quest",   Level = 2, Mob = "Mercenary",       NPC = CFrame.new(-429, 71, 1836),   Spawn = CFrame.new(-1004, 80, 1424) },
-        { Min = 1425, Max = 1499, Quest = "ForgottenQuest", Level = 1, Mob = "Sea Soldier",   NPC = CFrame.new(-3054, 236, -10142), Spawn = CFrame.new(-3028, 64, -9775) }
+
+    -- Nguyên liệu bắt buộc để mua Godhuman (Sea 3 / Sea 2)
+    GodhumanMaterials = {
+        { Name = "Fish Tail",      Required = 20, Sea = 3, Mob = "Fishman Raider",     Spawn = CFrame.new(-10407, 331, -8368) },
+        { Name = "Magma Ore",      Required = 20, Sea = 2, Mob = "Magma Ninja",        Spawn = CFrame.new(-5428, 78, -5959) },
+        { Name = "Dragon Scale",   Required = 10, Sea = 3, Mob = "Dragon Crew Archer", Spawn = CFrame.new(6616, 441, 446) },
+        { Name = "Mystic Droplet", Required = 10, Sea = 2, Mob = "Water Fighter",      Spawn = CFrame.new(-3262, 298, -10552) }
     },
-    [3] = { -- SEA 3
-        { Min = 1500, Max = 1524, Quest = "PiratePortQuest", Level = 1, Mob = "Pirate Millionaire", NPC = CFrame.new(-290, 42, 5581), Spawn = CFrame.new(-245, 47, 5584) },
-        { Min = 2450, Max = 2550, Quest = "TikiQuest1",      Level = 1, Mob = "Isle Outlaw",        NPC = CFrame.new(-16547, 61, -173), Spawn = CFrame.new(-16442, 116, -264) }
-    }
+
+    GodhumanNPC = CFrame.new(-13776, 334, -9876) -- Khu vực Ancient Monk (Floating Turtle)
 }
 
 -- ==========================================
--- 3. TIỆN ÍCH NHÂN VẬT & DI CHUYỂN
+-- 2. HÀM QUÉT KHO ĐỒ, MASTERY & NGUYÊN LIỆU
 -- ==========================================
-local activeTween = nil
-
-local function getCharacter()
-    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local hrp = char:WaitForChild("HumanoidRootPart", 5)
-    local hum = char:WaitForChild("Humanoid", 5)
-    return char, hrp, hum
+local function getServerInventory()
+    if not CommF then return {} end
+    local ok, inv = pcall(function() return CommF:InvokeServer("getInventory") end)
+    return (ok and type(inv) == "table") and inv or {}
 end
 
-local function getLevel()
-    local data = LocalPlayer:FindFirstChild("Data")
-    return (data and data:FindFirstChild("Level") and data.Level.Value) or 1
-end
-
-local function tweenTo(targetCFrame)
-    local _, hrp, hum = getCharacter()
-    if not hrp or not hum or hum.Health <= 0 then return end
-
-    if activeTween then
-        activeTween:Cancel()
-    end
-
-    local dist = (hrp.Position - targetCFrame.Position).Magnitude
-    local duration = math.clamp(dist / Config.TweenSpeed, 0.05, 30)
-
-    activeTween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = targetCFrame })
-    activeTween:Play()
-end
-
--- Tự động trang bị vũ khí theo WeaponType (ToolTip trong Blox Fruits)
-local function equipWeapon()
-    local char, _, hum = getCharacter()
-    if not char or not hum then return end
-
-    local equipped = char:FindFirstChildOfClass("Tool")
-    if equipped and equipped.ToolTip == Config.WeaponType then return end
-
-    for _, tool in ipairs(LocalPlayer.Backpack:GetChildren()) do
-        if tool:IsA("Tool") and tool.ToolTip == Config.WeaponType then
-            hum:EquipTool(tool)
-            break
+local function getMaterialCount(inv, matName)
+    for _, item in ipairs(inv) do
+        if item.Name == matName then
+            return item.Count or 1
         end
     end
+    return 0
 end
 
--- Tự động bật Haki Vũ Trang (Buso)
-local function enableBuso()
-    if not Config.AutoBuso or not CommF then return end
+local function getEquippedMeleeMastery()
     local char = LocalPlayer.Character
-    if char and not char:FindFirstChild("HasBuso") then
-        pcall(function()
-            CommF:InvokeServer("Buso")
-        end)
-    end
-end
-
--- ==========================================
--- 4. LOGIC FARM & GOM QUÁI (BRING MOB)
--- ==========================================
-local function getQuestForLevel(sea, level)
-    local list = QuestTable[sea] or QuestTable[1]
-    local selected = list[1]
-    for _, q in ipairs(list) do
-        if level >= q.Min then
-            selected = q
+    local tool = (char and char:FindFirstChildOfClass("Tool")) or nil
+    if not tool or tool.ToolTip ~= "Melee" then
+        for _, t in ipairs(LocalPlayer.Backpack:GetChildren()) do
+            if t:IsA("Tool") and t.ToolTip == "Melee" then
+                tool = t
+                break
+            end
         end
     end
-    return selected
+    if tool and tool:FindFirstChild("Level") then
+        return tool.Name, tool.Level.Value
+    end
+    return nil, 0
 end
 
-local function hasActiveQuest(mobName)
-    local gui = LocalPlayer:FindFirstChild("PlayerGui")
-    local main = gui and gui:FindFirstChild("Main")
-    local questFrame = main and main:FindFirstChild("Quest")
-    if questFrame and questFrame.Visible then
-        local title = questFrame:FindFirstChild("Container")
-            and questFrame.Container:FindFirstChild("QuestTitle")
-            and questFrame.Container.QuestTitle:FindFirstChild("Title")
-        if title and string.find(title.Text, mobName) then
-            return true
-        end
-    end
+local function hasTool(toolName)
+    if LocalPlayer.Backpack:FindFirstChild(toolName) then return true end
+    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild(toolName) then return true end
     return false
 end
 
-local function bringMobs(mobName, targetCFrame)
-    if not Config.BringMob then return end
-    local enemies = workspace:FindFirstChild("Enemies")
-    if not enemies then return end
+-- ==========================================
+-- 3. LOGIC TỰ LẤY NGUYÊN LIỆU & MUA GODHUMAN
+-- ==========================================
+local function farmSpecificMob(mobName, spawnCFrame, tweenToFn, bringMobsFn, findMobFn)
+    enableBuso()
+    equipWeapon()
 
-    for _, mob in ipairs(enemies:GetChildren()) do
-        if mob.Name == mobName then
-            local hrp = mob:FindFirstChild("HumanoidRootPart")
-            local hum = mob:FindFirstChild("Humanoid")
-            if hrp and hum and hum.Health > 0 then
-                if (hrp.Position - targetCFrame.Position).Magnitude <= Config.BringRadius then
-                    hrp.CFrame = targetCFrame
-                    hrp.CanCollide = false
-                    hum.WalkSpeed = 0
-                    hum.JumpPower = 0
+    local mob = findMobFn(mobName)
+    if mob and mob:FindFirstChild("HumanoidRootPart") then
+        local mobPos = mob.HumanoidRootPart.CFrame
+        bringMobsFn(mobName, mobPos)
+        tweenToFn(mobPos * Config.FarmOffset)
+
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton1(Vector2.new())
+    else
+        tweenToFn(spawnCFrame)
+    end
+end
+
+local function runAutoGodhumanStep(currentSea, tweenToFn, bringMobsFn, findMobFn, updateUIFn)
+    if not ProgressionConfig.AutoGodhuman then return false end
+    if hasTool("Godhuman") then return false end -- Đã có Godhuman
+
+    -- Bước 1: Kiểm tra nguyên liệu cần lấy ở Sea hiện tại
+    local inv = getServerInventory()
+    for _, mat in ipairs(ProgressionConfig.GodhumanMaterials) do
+        local count = getMaterialCount(inv, mat.Name)
+        if count < mat.Required then
+            if currentSea == mat.Sea then
+                updateUIFn(string.format("Godhuman: Farm %s (%d/%d)", mat.Name, count, mat.Required))
+                farmSpecificMob(mat.Mob, mat.Spawn, tweenToFn, bringMobsFn, findMobFn)
+                return true
+            else
+                -- Nếu thiếu nguyên liệu ở Sea khác, ghi chú lên HUD và chuyển Sea nếu hỗ trợ
+                updateUIFn(string.format("Thiếu %s (%d/%d) tại Sea %d", mat.Name, count, mat.Required, mat.Sea))
+                if CommF then
+                    if mat.Sea == 2 then pcall(function() CommF:InvokeServer("TravelDressrosa") end)
+                    elseif mat.Sea == 3 then pcall(function() CommF:InvokeServer("TravelZou") end) end
                 end
+                return true
             end
         end
     end
-end
 
-local function findTargetMob(mobName)
-    local enemies = workspace:FindFirstChild("Enemies")
-    if not enemies then return nil end
+    -- Bước 2: Kiểm tra Mastery của Melee đang cầm; nếu < 400 thì farm quái cao nhất để kéo Mastery
+    local meleeName, mastery = getEquippedMeleeMastery()
+    if meleeName and mastery < ProgressionConfig.RequiredMastery then
+        updateUIFn(string.format("Godhuman: Kéo Mastery %s (%d/%d)", meleeName, mastery, ProgressionConfig.RequiredMastery))
+        local q = getQuestForLevel(currentSea, getLevel())
+        farmSpecificMob(q.Mob, q.Spawn, tweenToFn, bringMobsFn, findMobFn)
+        return true
+    end
 
-    for _, mob in ipairs(enemies:GetChildren()) do
-        if mob.Name == mobName then
-            local hum = mob:FindFirstChild("Humanoid")
-            local hrp = mob:FindFirstChild("HumanoidRootPart")
-            if hum and hrp and hum.Health > 0 then
-                return mob
+    -- Bước 3: Thử xoay vòng mua các Melee tiền đề chưa đạt 400 hoặc mua thẳng Godhuman
+    if CommF then
+        for _, style in ipairs(ProgressionConfig.GodhumanStyles) do
+            if not hasTool(style.Name) then
+                pcall(function() CommF:InvokeServer(style.BuyArg) end)
             end
         end
+
+        if currentSea == 3 then
+            updateUIFn("Godhuman: Đủ điều kiện -> Đang tới NPC mua Godhuman")
+            tweenToFn(ProgressionConfig.GodhumanNPC)
+            local _, hrp = getCharacter()
+            if hrp and (hrp.Position - ProgressionConfig.GodhumanNPC.Position).Magnitude < 20 then
+                pcall(function() CommF:InvokeServer("BuyGodhuman") end)
+            end
+            return true
+        end
     end
-    return nil
+
+    return false
 end
 
 -- ==========================================
--- 5. ANTI-AFK, AUTO STATS & WEBHOOK
--- ==========================================
-LocalPlayer.Idled:Connect(function()
-    VirtualUser:CaptureController()
-    VirtualUser:ClickButton2(Vector2.new())
-end)
-
-local function runAutoStats()
-    if not Config.AutoStats or not CommF then return end
-    for _, stat in ipairs(Config.StatPriority) do
-        pcall(function()
-            CommF:InvokeServer("AddPoint", stat, Config.StatPointsPerTick)
-        end)
-    end
-end
-
-local function sendWebhook(status)
-    if not Config.WebhookEnabled or Config.WebhookURL == "" then return end
-    local req = (syn and syn.request) or (http and http.request) or http_request or request
-    if not req then return end
-
-    local payload = {
-        embeds = {{
-            title = "Blox Fruits Kaitun Report",
-            color = 5763719,
-            fields = {
-                { name = "Account", value = LocalPlayer.Name, inline = true },
-                { name = "Sea", value = "Sea " .. tostring(getCurrentSea()), inline = true },
-                { name = "Level", value = tostring(getLevel()), inline = true },
-                { name = "Status", value = status, inline = false }
-            },
-            timestamp = DateTime.now():ToIsoDate()
-        }}
-    }
-
-    pcall(function()
-        req({
-            Url = Config.WebhookURL,
-            Method = "POST",
-            Headers = { ["Content-Type"] = "application/json" },
-            Body = HttpService:JSONEncode(payload)
-        })
-    end)
-end
-
--- ==========================================
--- 6. VÒNG LẶP THỰC THI CHÍNH
+-- 4. CẬP NHẬT VÒNG LẶP ƯU TIÊN (THAY THẾ VÒNG LẶP CŨ)
 -- ==========================================
 task.spawn(function()
-    local lastWebhook = 0
+    local lastUIUpdate = 0
     local currentSea = getCurrentSea()
 
-    while Config.Enabled do
-        local ok, err = pcall(function()
-            local level = getLevel()
-            local q = getQuestForLevel(currentSea, level)
+    while true do
+        if Config.Enabled then
+            local ok, err = pcall(function()
+                local level = getLevel()
 
-            enableBuso()
-            equipWeapon()
-
-            if not hasActiveQuest(q.Mob) then
-                tweenTo(q.NPC)
-                local _, hrp = getCharacter()
-                if hrp and (hrp.Position - q.NPC.Position).Magnitude < 15 then
-                    CommF:InvokeServer("StartQuest", q.Quest, q.Level)
+                -- ƯU TIÊN 1: Đang ở Sea 2 và đủ Level >= 1500 -> Lên Sea 3
+                if tryTravelSea3(tweenTo, getCharacter, updateInventoryUI) then
+                    task.wait(1)
+                    return
                 end
-            else
-                local mob = findTargetMob(q.Mob)
-                if mob and mob:FindFirstChild("HumanoidRootPart") then
-                    local mobPos = mob.HumanoidRootPart.CFrame
-                    bringMobs(q.Mob, mobPos)
-                    tweenTo(mobPos * Config.FarmOffset)
 
-                    VirtualUser:CaptureController()
-                    VirtualUser:ClickButton1(Vector2.new())
+                -- ƯU TIÊN 2: Auto Max Level (cày cấp trước khi đi săn item)
+                if ProgressionConfig.AutoMaxLevel and level < ProgressionConfig.MaxLevel then
+                    local q = getQuestForLevel(currentSea, level)
+                    enableBuso()
+                    equipWeapon()
+
+                    if not hasActiveQuest(q.Mob) then
+                        tweenTo(q.NPC)
+                        local _, hrp = getCharacter()
+                        if hrp and (hrp.Position - q.NPC.Position).Magnitude < 18 then
+                            CommF:InvokeServer("StartQuest", q.Quest, q.Level)
+                        end
+                        if os.clock() - lastUIUpdate >= 2 then
+                            updateInventoryUI(string.format("Max LV (%d/%d): Nhận quest %s", level, ProgressionConfig.MaxLevel, q.Mob))
+                            lastUIUpdate = os.clock()
+                        end
+                    else
+                        local mob = findTargetMob(q.Mob)
+                        if mob and mob:FindFirstChild("HumanoidRootPart") then
+                            local mobPos = mob.HumanoidRootPart.CFrame
+                            bringMobs(q.Mob, mobPos)
+                            tweenTo(mobPos * Config.FarmOffset)
+                            VirtualUser:CaptureController()
+                            VirtualUser:ClickButton1(Vector2.new())
+                        else
+                            tweenTo(q.Spawn)
+                        end
+
+                        if os.clock() - lastUIUpdate >= 2 then
+                            updateInventoryUI(string.format("Max LV (%d/%d): Đang farm %s", level, ProgressionConfig.MaxLevel, q.Mob))
+                            lastUIUpdate = os.clock()
+                        end
+                    end
+
+                -- ƯU TIÊN 3: Đã Max Level -> Chuyển sang Auto Godhuman & Tự lấy nguyên liệu
                 else
-                    tweenTo(q.Spawn)
+                    local doingGodhuman = runAutoGodhumanStep(currentSea, tweenTo, bringMobs, findTargetMob, updateInventoryUI)
+                    if not doingGodhuman and os.clock() - lastUIUpdate >= 3 then
+                        updateInventoryUI("Hoàn tất Max Level & Godhuman!")
+                        lastUIUpdate = os.clock()
+                    end
                 end
+
+                -- Auto Stats
+                if Config.AutoStats and CommF then
+                    for _, stat in ipairs(Config.StatPriority) do
+                        CommF:InvokeServer("AddPoint", stat, Config.StatPointsPerTick)
+                    end
+                end
+            end)
+
+            if not ok then
+                warn("[MrDon Kaitun Error]: " .. tostring(err))
             end
-
-            runAutoStats()
-
-            if os.time() - lastWebhook >= Config.WebhookInterval then
-                sendWebhook("Đang farm: " .. q.Mob)
-                lastWebhook = os.time()
-            end
-        end)
-
-        if not ok then
-            warn("[MrDon Kaitun Error]: " .. tostring(err))
         end
-
         task.wait(0.15)
     end
 end)
-
-print("[MrDon Kaitun] Đã kích hoạt cho Sea " .. tostring(getCurrentSea()))
